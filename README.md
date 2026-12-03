@@ -193,6 +193,24 @@ go test -v -timeout 180s ./tests/chaos/...
 
 ---
 
+## 📈 Observability (Prometheus & Grafana)
+
+Vahak exposes Prometheus metrics at `GET /metrics` alongside standard Go runtime and process metrics:
+
+- `vahak_ingest_requests_total` — Ingest requests by `ack_mode` and HTTP `status`
+- `vahak_ingest_queue_depth_live` / `vahak_delivery_queue_depth_live` — Live in-memory queue depths
+- `vahak_batch_flush_duration_seconds` / `vahak_batch_flush_size` — Batch commit latency and size (`sqlite` / `postgres`)
+- `vahak_delivery_attempts_total` — Delivery outcomes (`delivered`, `retry`, `failed`, `circuit_open`, `transform_error`)
+- `vahak_delivery_duration_seconds` — Outbound HTTP delivery latency
+- `vahak_circuit_breaker_trips_total` — Per-target circuit breaker trips
+
+Launch Vahak with pre-provisioned **Prometheus** (`:9090`) and **Grafana** (`:3000`, dashboard: *Vahak — Webhook Engine*):
+```bash
+docker compose --profile monitoring up -d --build
+```
+
+---
+
 ## ⚙️ Configuration Reference
 
 | Environment Variable | Description | Default |
