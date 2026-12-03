@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/VasuBhakt/vahak/internal/metrics"
 	"github.com/VasuBhakt/vahak/internal/models"
 	"github.com/VasuBhakt/vahak/internal/queue"
 	"github.com/VasuBhakt/vahak/internal/store"
@@ -216,8 +217,14 @@ func (h *Handler) GetRequests(w http.ResponseWriter, r *http.Request) {
 
 // POST /hooks/{id} - public, captures incoming webhook
 func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
+	status := "500"
+	defer func() {
+		metrics.IngestRequestsTotal.WithLabelValues(h.ackMode, status).Inc()
+	}()
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
+		status = "400"
 		writeError(w, http.StatusBadRequest, "invalid endpoint id")
 		return
 	}
@@ -235,6 +242,7 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 	if endpoint == nil {
 		ep, err := h.store.GetEndpoint(r.Context(), id)
 		if err != nil {
+			status = "404"
 			writeError(w, http.StatusNotFound, "endpoint not found")
 			return
 		}
@@ -310,10 +318,12 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 			case h.ingestCh <- item:
 				timer.Stop()
 			case <-timer.C:
+				status = "503"
 				writeError(w, http.StatusServiceUnavailable, "system overloaded, try again later")
 				return
 			case <-r.Context().Done():
 				timer.Stop()
+				status = "503"
 				writeError(w, http.StatusServiceUnavailable, "request cancelled or timed out")
 				return
 			}
@@ -321,6 +331,7 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 		// In fast mode: dispatch immediately and return 200 OK
 		h.queue.Push(*job)
 		h.hub.Broadcast(id, req)
+		status = "200"
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"captured"}` + "\n"))
@@ -344,11 +355,13 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 			timer.Stop()
 		case <-timer.C:
 			h.resultPool.Put(resultCh)
+			status = "503"
 			writeError(w, http.StatusServiceUnavailable, "system overloaded, try again later")
 			return
 		case <-r.Context().Done():
 			timer.Stop()
 			h.resultPool.Put(resultCh)
+			status = "503"
 			writeError(w, http.StatusServiceUnavailable, "request cancelled or timed out")
 			return
 		}
@@ -364,6 +377,7 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 	case <-r.Context().Done():
 		h.resultPool.Put(resultCh)
+		status = "503"
 		writeError(w, http.StatusServiceUnavailable, "request cancelled or timed out")
 		return
 	}
@@ -372,6 +386,7 @@ func (h *Handler) CaptureWebhook(w http.ResponseWriter, r *http.Request) {
 	job.Persisted = true
 	h.queue.Push(*job)
 	h.hub.Broadcast(id, req)
+	status = "200"
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"captured"}` + "\n"))

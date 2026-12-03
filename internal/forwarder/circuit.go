@@ -3,6 +3,8 @@ package forwarder
 import (
 	"sync"
 	"time"
+
+	"github.com/VasuBhakt/vahak/internal/metrics"
 )
 
 const (
@@ -95,6 +97,7 @@ func (cm *CircuitManager) RecordFailure(targetURL string) {
 		// A probe failed. Increment tripCount and open the circuit again.
 		cb.state = circuitOpen
 		cb.tripCount++
+		metrics.CircuitBreakerTripsTotal.Inc()
 		return
 	}
 
@@ -102,5 +105,6 @@ func (cm *CircuitManager) RecordFailure(targetURL string) {
 		// First time tripping after being closed.
 		cb.state = circuitOpen
 		cb.tripCount = 1
+		metrics.CircuitBreakerTripsTotal.Inc()
 	}
 }

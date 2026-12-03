@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/VasuBhakt/vahak/internal/metrics"
 	"github.com/VasuBhakt/vahak/internal/models"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -344,6 +345,14 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) flushBatch(ctx context.Context, items []*IngestItem) {
+	if len(items) == 0 {
+		return
+	}
+	start := time.Now()
+	defer func() {
+		metrics.BatchFlushDurationSeconds.WithLabelValues("postgres").Observe(time.Since(start).Seconds())
+		metrics.BatchFlushSize.WithLabelValues("postgres").Observe(float64(len(items)))
+	}()
 	// Wrap both CopyFrom calls in a single transaction.
 	// This guarantees atomicity: either BOTH tables get written or NEITHER does.
 	// Without this, a crash between the two CopyFroms would leave orphaned

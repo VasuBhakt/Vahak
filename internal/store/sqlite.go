@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/VasuBhakt/vahak/internal/metrics"
 	"github.com/VasuBhakt/vahak/internal/models"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
@@ -488,6 +489,11 @@ func (s *SQLiteStore) flushBatch(ctx context.Context, items []*IngestItem) {
 	if len(items) == 0 {
 		return
 	}
+	start := time.Now()
+	defer func() {
+		metrics.BatchFlushDurationSeconds.WithLabelValues("sqlite").Observe(time.Since(start).Seconds())
+		metrics.BatchFlushSize.WithLabelValues("sqlite").Observe(float64(len(items)))
+	}()
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

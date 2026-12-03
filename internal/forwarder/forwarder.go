@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/VasuBhakt/vahak/internal/metrics"
 	"github.com/VasuBhakt/vahak/internal/models"
 	"github.com/VasuBhakt/vahak/internal/queue"
 	"github.com/VasuBhakt/vahak/internal/store"
@@ -250,6 +251,7 @@ func (f *Forwarder) processJob(ctx context.Context, job models.DeliveryJob) {
 	if transformerScript != "" {
 		transformed, err := transformer.Transform(transformerScript, req.Body)
 		if err != nil {
+			metrics.DeliveryAttemptsTotal.WithLabelValues("transform_error").Inc()
 			f.logger.Error("transformation failed", zap.Error(err))
 			return
 		}
@@ -259,6 +261,7 @@ func (f *Forwarder) processJob(ctx context.Context, job models.DeliveryJob) {
 
 	// circuit breaker: skip delivery if endpoint is consistently failing
 	if !f.circuits.Allow(job.TargetURL) {
+		metrics.DeliveryAttemptsTotal.WithLabelValues("circuit_open").Inc()
 		f.logger.Debug("circuit open, skipping delivery",
 			zap.String("target", job.TargetURL),
 			zap.String("job_id", job.ID.String()),
@@ -271,10 +274,13 @@ func (f *Forwarder) processJob(ctx context.Context, job models.DeliveryJob) {
 	}
 
 	// attempt delivery
+	deliverStart := time.Now()
 	err := f.deliver(job.TargetURL, req)
+	metrics.DeliveryDurationSeconds.Observe(time.Since(deliverStart).Seconds())
 	attempts := job.Attempts + 1
 
 	if err == nil {
+		metrics.DeliveryAttemptsTotal.WithLabelValues("delivered").Inc()
 		f.circuits.RecordSuccess(job.TargetURL)
 		if job.Persisted {
 			select {
@@ -300,6 +306,7 @@ func (f *Forwarder) processJob(ctx context.Context, job models.DeliveryJob) {
 	job.LastAttempt = &now
 
 	if attempts >= MaxAttempts {
+		metrics.DeliveryAttemptsTotal.WithLabelValues("failed").Inc()
 		job.Status = "failed"
 		f.logger.Error("delivery failed after maximum attempts, marking job as failed",
 			zap.String("job_id", job.ID.String()),
@@ -310,6 +317,7 @@ func (f *Forwarder) processJob(ctx context.Context, job models.DeliveryJob) {
 	}
 
 	// schedule next retry with exponential backoff
+	metrics.DeliveryAttemptsTotal.WithLabelValues("retry").Inc()
 	job.Status = "pending"
 	job.NextAttempt = CalculateNextAttempt(attempts)
 	job.Persisted = true

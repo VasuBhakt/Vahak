@@ -14,6 +14,7 @@ import (
 	"github.com/VasuBhakt/vahak/config"
 	"github.com/VasuBhakt/vahak/internal/api"
 	"github.com/VasuBhakt/vahak/internal/forwarder"
+	"github.com/VasuBhakt/vahak/internal/metrics"
 	"github.com/VasuBhakt/vahak/internal/queue"
 	"github.com/VasuBhakt/vahak/internal/store"
 	"github.com/VasuBhakt/vahak/ui"
@@ -22,6 +23,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 )
 
@@ -88,6 +90,11 @@ func main() {
 	jq := queue.NewJobQueue(50000)
 	ingestCh := make(chan *store.IngestItem, 50000)
 
+	metrics.RegisterQueueGauges(
+		func() int { return len(ingestCh) },
+		func() int { return len(jq.Jobs) },
+	)
+
 	h := api.New(st, logger, hub, jq, ingestCh, cfg.AckMode)
 
 	// middleware for protected routes
@@ -106,11 +113,12 @@ func main() {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 
-	// health check
+	// health check & prometheus metrics
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
 	})
+	r.Handle("/metrics", promhttp.Handler())
 
 	// public - webhook capture
 	r.Post("/hooks/{id}", h.CaptureWebhook)
